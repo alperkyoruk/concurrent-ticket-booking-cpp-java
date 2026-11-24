@@ -1,0 +1,13 @@
+# Derleme çıktıları
+cpp/bilet
+*.o
+*.class
+java/bilet.jar
+java/out/
+
+# Python
+__pycache__/
+.venv/
+
+# macOS
+.DS_Store
