@@ -8,13 +8,13 @@ public final class Main {
 
     private Main() {}
 
-    private record Ayarlar(String model, int istek, int koltuk, int havuz, long seed,
-                           boolean bos, int dokum) {}
+    private record Options(String model, int requests, int seats, int poolSize, long seed,
+                           boolean idle, int dump) {}
 
     public static void main(String[] args) throws InterruptedException {
-        Ayarlar a;
+        Options o;
         try {
-            a = ayristir(args);
+            o = parse(args);
         } catch (IllegalArgumentException e) {
             System.err.println("hata: " + e.getMessage());
             System.err.println("kullanim: java -jar bilet.jar --model java-vt|java-pt|java-pool"
@@ -23,113 +23,113 @@ public final class Main {
             return;
         }
 
-        if (a.bos()) return;
+        if (o.idle()) return;
 
-        if (a.dokum() >= 0) {
-            dokumYaz(IstekUretici.uret(a.dokum(), a.koltuk(), a.seed()));
+        if (o.dump() >= 0) {
+            printDump(RequestGenerator.generate(o.dump(), o.seats(), o.seed()));
             return;
         }
 
-        Salon salon = new Salon(a.koltuk());
-        List<Istek> istekler = IstekUretici.uret(a.istek(), a.koltuk(), a.seed());
-        Metrikler metrikler = new Metrikler();
-        KaynakOrnekleyici ornekleyici = new KaynakOrnekleyici();
-        Calistirici calistirici = calistiriciSec(a, ornekleyici);
+        Venue venue = new Venue(o.seats());
+        List<Request> requests = RequestGenerator.generate(o.requests(), o.seats(), o.seed());
+        Metrics metrics = new Metrics();
+        ResourceSampler sampler = new ResourceSampler();
+        RequestRunner runner = selectRunner(o, sampler);
 
-        ornekleyici.baslat();
+        sampler.start();
         long t0 = System.nanoTime();
-        calistirici.calistir(istekler, salon, metrikler);
-        long sureNs = System.nanoTime() - t0;
-        ornekleyici.durdur(metrikler);
+        runner.run(requests, venue, metrics);
+        long durationNs = System.nanoTime() - t0;
+        sampler.stop(metrics);
 
-        String hata = metrikler.hata();
-        if (hata == null && !dogrula(metrikler, salon, a.istek())) {
-            hata = "dogrulama";
+        String error = metrics.error();
+        if (error == null && !validate(metrics, venue, o.requests())) {
+            error = "dogrulama";
         }
-        System.out.println(csvSatiri(a, sureNs, metrikler, hata));
+        System.out.println(csvLine(o, durationNs, metrics, error));
     }
 
-    private static Calistirici calistiriciSec(Ayarlar a, KaynakOrnekleyici ornekleyici) {
-        return switch (a.model()) {
-            case "java-vt" -> new JavaVirtualThreadCalistirici(ornekleyici);
-            case "java-pt" -> new JavaPlatformThreadCalistirici(ornekleyici);
-            case "java-pool" -> new JavaPoolCalistirici(ornekleyici, a.havuz());
-            default -> throw new IllegalStateException(a.model());
+    private static RequestRunner selectRunner(Options o, ResourceSampler sampler) {
+        return switch (o.model()) {
+            case "java-vt" -> new JavaVirtualThreadRunner(sampler);
+            case "java-pt" -> new JavaPlatformThreadRunner(sampler);
+            case "java-pool" -> new JavaPoolRunner(sampler, o.poolSize());
+            default -> throw new IllegalStateException(o.model());
         };
     }
 
     /** SPEC §7 değişmezleri. */
-    private static boolean dogrula(Metrikler m, Salon salon, int n) {
-        boolean toplamTutuyor = m.tamamlanan() == n;
-        boolean koltuklarTutuyor =
-                salon.satilmisKoltukSayisi() == m.basariliRezervasyon() - m.basariliIptal();
-        return toplamTutuyor && koltuklarTutuyor;
+    private static boolean validate(Metrics m, Venue venue, int n) {
+        boolean totalsMatch = m.completed() == n;
+        boolean seatsMatch =
+                venue.soldSeatCount() == m.successfulReservations() - m.successfulCancellations();
+        return totalsMatch && seatsMatch;
     }
 
-    private static String csvSatiri(Ayarlar a, long sureNs, Metrikler m, String hata) {
-        double saniye = sureNs / 1e9;
-        double throughput = saniye > 0 ? m.tamamlanan() / saniye : 0;
-        int havuz = a.model().equals("java-pool") ? a.havuz() : 0;
+    private static String csvLine(Options o, long durationNs, Metrics m, String error) {
+        double seconds = durationNs / 1e9;
+        double throughput = seconds > 0 ? m.completed() / seconds : 0;
+        int poolSize = o.model().equals("java-pool") ? o.poolSize() : 0;
         return String.format(Locale.ROOT, "java,%s,%d,%d,%d,%d,%.1f,%s,%s,%d,%d,%d,%s,%s",
-                a.model(), a.istek(), a.koltuk(), havuz,
-                sureNs / 1_000_000, throughput,
-                mb(m.tepeRssKb()), mb(m.vmHwmKb()), m.tepeThread(),
-                m.basarili(), m.basarisiz(),
-                hata == null ? "OK" : "HATA", hata == null ? "" : hata);
+                o.model(), o.requests(), o.seats(), poolSize,
+                durationNs / 1_000_000, throughput,
+                mb(m.peakRssKb()), mb(m.vmHwmKb()), m.peakThreads(),
+                m.successful(), m.failed(),
+                error == null ? "OK" : "HATA", error == null ? "" : error);
     }
 
     private static String mb(long kb) {
         return kb < 0 ? "-1" : String.format(Locale.ROOT, "%.1f", kb / 1024.0);
     }
 
-    private static void dokumYaz(List<Istek> istekler) {
+    private static void printDump(List<Request> requests) {
         StringBuilder sb = new StringBuilder();
-        for (Istek i : istekler) {
-            sb.append(i.tip().kod()).append(',')
-              .append(i.hedefKoltuk()).append(',')
-              .append(i.gecikmeMs()).append('\n');
+        for (Request r : requests) {
+            sb.append(r.type().code()).append(',')
+              .append(r.targetSeat()).append(',')
+              .append(r.delayMs()).append('\n');
         }
         System.out.print(sb);
     }
 
-    private static Ayarlar ayristir(String[] args) {
+    private static Options parse(String[] args) {
         String model = null;
-        int istek = 10_000;
-        Integer koltuk = null;
-        int havuz = 200;
+        int requests = 10_000;
+        Integer seats = null;
+        int poolSize = 200;
         long seed = 42;
-        boolean bos = false;
-        int dokum = -1;
+        boolean idle = false;
+        int dump = -1;
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
-                case "--model" -> model = deger(args, ++i);
-                case "--istek" -> istek = pozitifTamsayi(args, ++i);
-                case "--koltuk" -> koltuk = pozitifTamsayi(args, ++i);
-                case "--havuz" -> havuz = pozitifTamsayi(args, ++i);
-                case "--seed" -> seed = Long.parseUnsignedLong(deger(args, ++i));
-                case "--dokum" -> dokum = pozitifTamsayi(args, ++i);
-                case "--bos" -> bos = true;
+                case "--model" -> model = value(args, ++i);
+                case "--istek" -> requests = positiveInt(args, ++i);
+                case "--koltuk" -> seats = positiveInt(args, ++i);
+                case "--havuz" -> poolSize = positiveInt(args, ++i);
+                case "--seed" -> seed = Long.parseUnsignedLong(value(args, ++i));
+                case "--dokum" -> dump = positiveInt(args, ++i);
+                case "--bos" -> idle = true;
                 default -> throw new IllegalArgumentException("bilinmeyen arguman: " + args[i]);
             }
         }
-        if (!bos && dokum < 0) {
+        if (!idle && dump < 0) {
             if (model == null) throw new IllegalArgumentException("--model gerekli");
             if (!List.of("java-vt", "java-pt", "java-pool").contains(model)) {
                 throw new IllegalArgumentException("bilinmeyen model: " + model);
             }
         }
-        int k = koltuk != null ? koltuk : Math.max(1, istek / 2);
-        return new Ayarlar(model, istek, k, havuz, seed, bos, dokum);
+        int k = seats != null ? seats : Math.max(1, requests / 2);
+        return new Options(model, requests, k, poolSize, seed, idle, dump);
     }
 
-    private static String deger(String[] args, int i) {
+    private static String value(String[] args, int i) {
         if (i >= args.length) throw new IllegalArgumentException(args[i - 1] + " icin deger eksik");
         return args[i];
     }
 
-    private static int pozitifTamsayi(String[] args, int i) {
-        String s = deger(args, i);
+    private static int positiveInt(String[] args, int i) {
+        String s = value(args, i);
         try {
             int v = Integer.parseInt(s);
             if (v < 1) throw new NumberFormatException();
