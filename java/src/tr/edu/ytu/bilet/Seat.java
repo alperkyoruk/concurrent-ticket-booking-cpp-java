@@ -1,22 +1,25 @@
 package tr.edu.ytu.bilet;
 
-import java.util.concurrent.locks.ReentrantLock;
-
-/** Tek bir koltuk. Her koltuğun kendi kilidi var (global kilit yok). */
+/** Tek bir koltuk. Kilidi Venue verir: kendi kilidi, paylaşılan kilit ya da hiç. */
 public final class Seat {
 
     private final int number;
-    private final ReentrantLock lock = new ReentrantLock();
-    private boolean sold; // yalnızca kilit tutulurken değişir
+    private final SeatLock lock;
+    private final int criticalMs;
+    private boolean sold; // --kilit yok dışında yalnızca kilit tutulurken değişir
 
-    public Seat(int number) {
+    public Seat(int number, SeatLock lock, int criticalMs) {
         this.number = number;
+        this.lock = lock;
+        this.criticalMs = criticalMs;
     }
 
-    public boolean tryReserve() {
+    public boolean tryReserve() throws InterruptedException {
         lock.lock();
         try {
-            if (sold) return false;
+            boolean wasSold = sold;
+            simulateCriticalSection();
+            if (wasSold) return false;
             sold = true;
             return true;
         } finally {
@@ -24,10 +27,12 @@ public final class Seat {
         }
     }
 
-    public boolean tryCancel() {
+    public boolean tryCancel() throws InterruptedException {
         lock.lock();
         try {
-            if (!sold) return false;
+            boolean wasSold = sold;
+            simulateCriticalSection();
+            if (!wasSold) return false;
             sold = false;
             return true;
         } finally {
@@ -42,6 +47,11 @@ public final class Seat {
         } finally {
             lock.unlock();
         }
+    }
+
+    /** Okuma ile yazma arası: veritabanına yazmayı simüle eder (SPEC §3). */
+    private void simulateCriticalSection() throws InterruptedException {
+        if (criticalMs > 0) Thread.sleep(criticalMs);
     }
 
     public int number() { return number; }

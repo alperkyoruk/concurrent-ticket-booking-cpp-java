@@ -9,7 +9,7 @@ public final class Main {
     private Main() {}
 
     private record Options(String model, int requests, int seats, int poolSize, long seed,
-                           boolean idle, int dump) {}
+                           LockMode lockMode, int criticalMs, boolean idle, int dump) {}
 
     public static void main(String[] args) throws InterruptedException {
         Options o;
@@ -18,7 +18,8 @@ public final class Main {
         } catch (IllegalArgumentException e) {
             System.err.println("hata: " + e.getMessage());
             System.err.println("kullanim: java -jar bilet.jar --model java-vt|java-pt|java-pool"
-                    + " [--istek N] [--koltuk K] [--havuz P] [--seed S] [--bos] [--dokum M]");
+                    + " [--istek N] [--koltuk K] [--havuz P] [--seed S]"
+                    + " [--kilit koltuk|global|yok] [--kritik-ms C] [--bos] [--dokum M]");
             System.exit(2);
             return;
         }
@@ -30,32 +31,25 @@ public final class Main {
             return;
         }
 
-        Venue venue = new Venue(o.seats());
+        Venue venue = new Venue(o.seats(), o.lockMode(), o.criticalMs());
         List<Request> requests = RequestGenerator.generate(o.requests(), o.seats(), o.seed());
         Metrics metrics = new Metrics();
         ResourceSampler sampler = new ResourceSampler();
-        RequestRunner runner = selectRunner(o, sampler);
+        RequestRunner runner = RunnerFactory.create(o.model(), o.poolSize(), sampler);
 
         sampler.start();
+        long cpu0 = ResourceSampler.processCpuTimeNs();
         long t0 = System.nanoTime();
         runner.run(requests, venue, metrics);
         long durationNs = System.nanoTime() - t0;
+        long cpuNs = ResourceSampler.processCpuTimeNs() - cpu0;
         sampler.stop(metrics);
 
         String error = metrics.error();
         if (error == null && !validate(metrics, venue, o.requests())) {
             error = "dogrulama";
         }
-        System.out.println(csvLine(o, durationNs, metrics, error));
-    }
-
-    private static RequestRunner selectRunner(Options o, ResourceSampler sampler) {
-        return switch (o.model()) {
-            case "java-vt" -> new JavaVirtualThreadRunner(sampler);
-            case "java-pt" -> new JavaPlatformThreadRunner(sampler);
-            case "java-pool" -> new JavaPoolRunner(sampler, o.poolSize());
-            default -> throw new IllegalStateException(o.model());
-        };
+        System.out.println(csvLine(o, durationNs, cpuNs, metrics, error));
     }
 
     /** SPEC §7 değişmezleri. */
@@ -66,13 +60,15 @@ public final class Main {
         return totalsMatch && seatsMatch;
     }
 
-    private static String csvLine(Options o, long durationNs, Metrics m, String error) {
+    private static String csvLine(Options o, long durationNs, long cpuNs, Metrics m, String error) {
         double seconds = durationNs / 1e9;
         double throughput = seconds > 0 ? m.completed() / seconds : 0;
-        int poolSize = o.model().equals("java-pool") ? o.poolSize() : 0;
-        return String.format(Locale.ROOT, "java,%s,%d,%d,%d,%d,%.1f,%s,%s,%d,%d,%d,%s,%s",
+        int poolSize = RunnerFactory.usesPool(o.model()) ? o.poolSize() : 0;
+        return String.format(Locale.ROOT,
+                "java,%s,%d,%d,%d,%s,%d,%d,%.1f,%d,%s,%s,%d,%d,%d,%s,%s",
                 o.model(), o.requests(), o.seats(), poolSize,
-                durationNs / 1_000_000, throughput,
+                o.lockMode().cliName(), o.criticalMs(),
+                durationNs / 1_000_000, throughput, cpuNs / 1_000_000,
                 mb(m.peakRssKb()), mb(m.vmHwmKb()), m.peakThreads(),
                 m.successful(), m.failed(),
                 error == null ? "OK" : "HATA", error == null ? "" : error);
@@ -98,6 +94,8 @@ public final class Main {
         Integer seats = null;
         int poolSize = 200;
         long seed = 42;
+        LockMode lockMode = LockMode.SEAT;
+        int criticalMs = 0;
         boolean idle = false;
         int dump = -1;
 
@@ -108,6 +106,8 @@ public final class Main {
                 case "--koltuk" -> seats = positiveInt(args, ++i);
                 case "--havuz" -> poolSize = positiveInt(args, ++i);
                 case "--seed" -> seed = Long.parseUnsignedLong(value(args, ++i));
+                case "--kilit" -> lockMode = LockMode.fromCli(value(args, ++i));
+                case "--kritik-ms" -> criticalMs = nonNegativeInt(args, ++i);
                 case "--dokum" -> dump = positiveInt(args, ++i);
                 case "--bos" -> idle = true;
                 default -> throw new IllegalArgumentException("bilinmeyen arguman: " + args[i]);
@@ -115,12 +115,12 @@ public final class Main {
         }
         if (!idle && dump < 0) {
             if (model == null) throw new IllegalArgumentException("--model gerekli");
-            if (!List.of("java-vt", "java-pt", "java-pool").contains(model)) {
+            if (!RunnerFactory.MODELS.contains(model)) {
                 throw new IllegalArgumentException("bilinmeyen model: " + model);
             }
         }
         int k = seats != null ? seats : Math.max(1, requests / 2);
-        return new Options(model, requests, k, poolSize, seed, idle, dump);
+        return new Options(model, requests, k, poolSize, seed, lockMode, criticalMs, idle, dump);
     }
 
     private static String value(String[] args, int i) {
@@ -129,13 +129,19 @@ public final class Main {
     }
 
     private static int positiveInt(String[] args, int i) {
+        int v = nonNegativeInt(args, i);
+        if (v < 1) throw new IllegalArgumentException(args[i - 1] + " pozitif tamsayi olmali: " + v);
+        return v;
+    }
+
+    private static int nonNegativeInt(String[] args, int i) {
         String s = value(args, i);
         try {
             int v = Integer.parseInt(s);
-            if (v < 1) throw new NumberFormatException();
+            if (v < 0) throw new NumberFormatException();
             return v;
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(args[i - 1] + " pozitif tamsayi olmali: " + s);
+            throw new IllegalArgumentException(args[i - 1] + " gecersiz tamsayi: " + s);
         }
     }
 }

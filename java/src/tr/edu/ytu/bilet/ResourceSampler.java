@@ -1,6 +1,7 @@
 package tr.edu.ytu.bilet;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -60,6 +61,16 @@ public final class ResourceSampler {
             if (line.startsWith("VmHWM:")) vmHwmKb = parseValue(line);
         }
         metrics.setResources(peakRssKb.get(), vmHwmKb, peakThreads.get());
+    }
+
+    /**
+     * Sürecin toplam CPU zamanı (user + sys, tüm thread'ler, GC/JIT dahil), ns.
+     * macOS'ta da çalışır. Main bunu sure_ms ile aynı pencerede fark olarak ölçer.
+     */
+    public static long processCpuTimeNs() {
+        var os = (com.sun.management.OperatingSystemMXBean)
+                ManagementFactory.getOperatingSystemMXBean();
+        return os.getProcessCpuTime();
     }
 
     private static List<String> readStatus() {
