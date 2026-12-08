@@ -1,0 +1,4 @@
+dil,model,istek,koltuk,havuz,kilit,kritik_ms,sure_ms,throughput_rps,cpu_ms,tepe_rss_mb,vm_hwm_mb,tepe_thread,basarili,basarisiz,durum,hata,zaman_toplam_sn,zaman_user_sn,zaman_sys_sn,zaman_maxrss_kb,ctx_gonullu,ctx_zorunlu
+java,java-vt,100000,50000,0,koltuk,0,1484,67377.2,6830,274.8,274.8,41,49038,50962,OK,,2.01,7.17,0.99,280324,160943,3899
+java,java-pool,100000,50000,200,koltuk,0,17651,5665.2,6910,176.5,172.0,231,49041,50959,OK,,18.22,6.25,1.95,176104,107989,53
+java,java-pt,10000,5000,0,koltuk,0,2063,4847.2,5210,796.9,794.2,10029,4971,5029,OK,,3.91,5.54,3.25,813224,85946,849

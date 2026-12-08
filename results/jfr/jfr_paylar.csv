@@ -1,0 +1,14 @@
+kayit,grup,pay_yuzde
+java-pool-100000,Havuz işçileri,67.6
+java-pool-100000,JIT derleyici,21.7
+java-pool-100000,"Diğer (örnekleyici, JFR, GC, servis)",8.7
+java-pool-100000,main (thread oluşturma),2.0
+java-pt-10000,main (thread oluşturma),48.0
+java-pt-10000,JIT derleyici,25.2
+java-pt-10000,"Diğer (örnekleyici, JFR, GC, servis)",22.1
+java-pt-10000,İstek thread'leri,4.7
+java-vt-100000,Taşıyıcı thread'ler (ForkJoinPool),71.7
+java-vt-100000,JIT derleyici,16.7
+java-vt-100000,Uyku zamanlayıcısı (delayScheduler),6.4
+java-vt-100000,main (thread oluşturma),4.3
+java-vt-100000,"Diğer (örnekleyici, JFR, GC, servis)",0.8
